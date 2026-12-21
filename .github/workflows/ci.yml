@@ -91,6 +91,41 @@ jobs:
       - name: Package Windows MSI
         shell: cmd
         run: powershell -NoProfile -ExecutionPolicy Bypass -File temp_mail_tool\package-msi.ps1
+      - name: Smoke-test MSI install, shortcut, and uninstall
+        shell: powershell
+        run: |
+          $msi = (Resolve-Path 'temp_mail_tool/dist/TempMailTool.msi').Path
+          $installLog = Join-Path $env:RUNNER_TEMP 'temp-mail-msi-install.log'
+          $installArgs = "/i `"$msi`" /qn /norestart /l*v `"$installLog`""
+          $install = Start-Process -FilePath 'msiexec.exe' -ArgumentList $installArgs -Wait -PassThru
+          if ($install.ExitCode -notin @(0, 3010)) {
+            if (Test-Path -LiteralPath $installLog) { Get-Content -LiteralPath $installLog -Tail 80 }
+            throw "MSI install smoke test failed with exit code $($install.ExitCode)."
+          }
+
+          $installedExe = Join-Path $env:ProgramFiles 'TempMailTool\TempMailTool.exe'
+          $startMenuShortcut = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Temp Mail Tool\Temp Mail Tool.lnk'
+          if (-not (Test-Path -LiteralPath $installedExe -PathType Leaf)) {
+            throw "Installed app was not found: $installedExe"
+          }
+          if (-not (Test-Path -LiteralPath $startMenuShortcut -PathType Leaf)) {
+            throw "Start Menu shortcut was not found: $startMenuShortcut"
+          }
+
+          $uninstallLog = Join-Path $env:RUNNER_TEMP 'temp-mail-msi-uninstall.log'
+          $uninstallArgs = "/x `"$msi`" /qn /norestart /l*v `"$uninstallLog`""
+          $uninstall = Start-Process -FilePath 'msiexec.exe' -ArgumentList $uninstallArgs -Wait -PassThru
+          if ($uninstall.ExitCode -notin @(0, 3010)) {
+            if (Test-Path -LiteralPath $uninstallLog) { Get-Content -LiteralPath $uninstallLog -Tail 80 }
+            throw "MSI uninstall smoke test failed with exit code $($uninstall.ExitCode)."
+          }
+          if (Test-Path -LiteralPath $installedExe) {
+            throw "Installed app was not removed on uninstall: $installedExe"
+          }
+          if (Test-Path -LiteralPath $startMenuShortcut) {
+            throw "Start Menu shortcut was not removed on uninstall: $startMenuShortcut"
+          }
+          Write-Output 'MSI installed the executable and Start Menu shortcut, then uninstalled cleanly.'
       - name: Upload Windows MSI
         uses: actions/upload-artifact@v4
         with:
