@@ -41,8 +41,29 @@ jobs:
             }
           }
       - name: Build GUI, run tests, and verify exe through build.bat
-        shell: cmd
-        run: temp_mail_tool\build.bat
+        shell: powershell
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'temp-mail-build.log'
+          $bat = Join-Path (Join-Path $PWD 'temp_mail_tool') 'build.bat'
+          & $bat 2>&1 | Tee-Object -FilePath $log
+          $buildExit = $LASTEXITCODE
+          if ($buildExit -ne 0) {
+            $lines = @(Get-Content $log | Select-String -Pattern '\[ERROR\]|CMake Error|error C\d+|fatal error' | ForEach-Object { $_.Line } | Select-Object -Last 8)
+            if ($lines.Count -eq 0) { $lines = @(Get-Content $log -Tail 8) }
+            foreach ($line in $lines) {
+              $safe = $line.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+              Write-Output "::error title=Windows build log::$safe"
+            }
+            exit $buildExit
+          }
+      - name: Upload Windows build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: TempMailTool-build-log
+          path: ${{ runner.temp }}/temp-mail-build.log
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Upload Windows executable
         uses: actions/upload-artifact@v4
         with:

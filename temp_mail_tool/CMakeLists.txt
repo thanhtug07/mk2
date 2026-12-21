@@ -43,13 +43,18 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(nlohmann_json)
 
+# Dear ImGui does not provide a top-level CMakeLists.txt, so populate its
+# source tree without adding it as a CMake subproject.
 FetchContent_Declare(
   imgui
   GIT_REPOSITORY https://github.com/ocornut/imgui.git
   GIT_TAG v1.90.6
   GIT_SHALLOW TRUE
 )
-FetchContent_MakeAvailable(imgui)
+FetchContent_GetProperties(imgui)
+if(NOT imgui_POPULATED)
+  FetchContent_Populate(imgui)
+endif()
 
 set(IMGUI_SOURCES
   ${imgui_SOURCE_DIR}/imgui.cpp
