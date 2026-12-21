@@ -21,7 +21,7 @@ if not exist "%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 )
 
 echo [TempMailTool] Configuring x64 Release (CMake downloads pinned dependencies)...
-cmake -S "%~dp0" -B "%~dp0build" -G "Visual Studio 17 2022" -A x64
+cmake -S "%~dp0." -B "%~dp0build" -G "Visual Studio 17 2022" -A x64
 if errorlevel 1 (
   echo [ERROR] CMake configure/dependency download failed.
   exit /b 1
