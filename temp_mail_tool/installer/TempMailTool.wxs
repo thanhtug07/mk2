@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<?include ProductConfig.wxi?>
+<?define ProductName = "Temp Mail Tool" ?>
+<?define Manufacturer = "thanhtug07" ?>
+<?define UpgradeCode = "{AD5352E5-EAF3-5492-BDEF-AF463775F59F}" ?>
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package
     Name="$(var.ProductName)"
