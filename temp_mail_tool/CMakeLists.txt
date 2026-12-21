@@ -1,39 +1,66 @@
 cmake_minimum_required(VERSION 3.20)
-project(TempMailTool VERSION 1.0.0 LANGUAGES CXX)
+cmake_policy(SET CMP0091 NEW)
+
+# Use the static MSVC runtime so the installed Windows exe does not depend on
+# the user having a matching Visual C++ redistributable already installed.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>" CACHE STRING "" FORCE)
+
+project(TempMailTool VERSION 1.1.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-if(NOT WIN32)
-  message(FATAL_ERROR "TempMailTool is a Windows app (WinHTTP + D3D11). Build on Windows with MSVC.")
+# Pure logic and provider-independent Python tests can run on Linux/macOS too.
+add_executable(code_extractor_test
+  tests/test_code_extractor.cpp
+  src/code_extractor.cpp
+)
+target_include_directories(code_extractor_test PRIVATE src)
+enable_testing()
+add_test(NAME code_extractor COMMAND code_extractor_test)
+find_package(Python3 3.10 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+  add_test(
+    NAME temp_mail_cli_tests
+    COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s "${CMAKE_CURRENT_SOURCE_DIR}/tests" -p "test_*.py"
+  )
 endif()
 
-# --- Dependencies via FetchContent (no manual install needed) ---
+if(NOT WIN32)
+  message(STATUS "TempMailTool GUI is Windows-only; configured code_extractor_test only.")
+  return()
+endif()
+
+# --- Windows GUI dependencies via FetchContent ---
 include(FetchContent)
 
-# nlohmann/json (single-header, header-only)
 FetchContent_Declare(
   nlohmann_json
   GIT_REPOSITORY https://github.com/nlohmann/json.git
   GIT_TAG v3.11.3
+  GIT_SHALLOW TRUE
 )
 FetchContent_MakeAvailable(nlohmann_json)
 
-# Dear ImGui (docking branch not needed; master is fine)
+# Dear ImGui does not provide a top-level CMakeLists.txt, so populate its
+# source tree without adding it as a CMake subproject.
 FetchContent_Declare(
   imgui
   GIT_REPOSITORY https://github.com/ocornut/imgui.git
   GIT_TAG v1.90.6
+  GIT_SHALLOW TRUE
 )
-FetchContent_MakeAvailable(imgui)
+FetchContent_GetProperties(imgui)
+if(NOT imgui_POPULATED)
+  FetchContent_Populate(imgui)
+endif()
 
 set(IMGUI_SOURCES
   ${imgui_SOURCE_DIR}/imgui.cpp
   ${imgui_SOURCE_DIR}/imgui_draw.cpp
   ${imgui_SOURCE_DIR}/imgui_tables.cpp
   ${imgui_SOURCE_DIR}/imgui_widgets.cpp
-  ${imgui_SOURCE_DIR}/imgui_demo.cpp
   ${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp
   ${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp
 )
@@ -73,13 +100,3 @@ target_compile_definitions(TempMailTool PRIVATE
 if(MSVC)
   target_compile_options(TempMailTool PRIVATE /W4 /permissive- /utf-8)
 endif()
-
-# --- Pure-logic test (builds anywhere, incl. Linux CI) ---
-# code_extractor has no Windows deps, so it can be tested on Linux.
-add_executable(code_extractor_test
-  tests/test_code_extractor.cpp
-  src/code_extractor.cpp
-)
-target_include_directories(code_extractor_test PRIVATE src)
-enable_testing()
-add_test(NAME code_extractor COMMAND code_extractor_test)

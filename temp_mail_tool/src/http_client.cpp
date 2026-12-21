@@ -1,6 +1,7 @@
 #include "http_client.h"
 #include <windows.h>
 #include <winhttp.h>
+#include <algorithm>
 #include <sstream>
 
 #pragma comment(lib, "winhttp.lib")
@@ -135,12 +136,19 @@ HttpResponse HttpClient::Request(const std::string& method,
     if (!cookieHeader.empty()) appendHeader("Cookie", cookieHeader);
     appendHeader("Accept", "application/json, text/plain, */*");
 
+    const LPCWSTR headerBlock = extraHeaders.empty()
+                                    ? WINHTTP_NO_ADDITIONAL_HEADERS
+                                    : extraHeaders.c_str();
+    const LPVOID requestBody = body.empty()
+                                   ? WINHTTP_NO_REQUEST_DATA
+                                   : const_cast<char*>(body.data());
+    const DWORD bodyLength = static_cast<DWORD>(body.size());
     BOOL ok = WinHttpSendRequest(hRequest,
-                                 extraHeaders.empty() ? WINHTTP_NO_HEADERS : extraHeaders.c_str(),
-                                 extraHeaders.empty() ? 0 : static_cast<DWORD>(extraHeaders.size()),
-                                 body.empty() ? WINHTTP_NO_REQUEST_DATA : const_cast<char*>(body.c_str()),
-                                 body.empty() ? 0 : static_cast<DWORD>(body.size()),
-                                 body.empty() ? 0 : static_cast<DWORD>(body.size()),
+                                 headerBlock,
+                                 static_cast<DWORD>(extraHeaders.size()),
+                                 requestBody,
+                                 bodyLength,
+                                 bodyLength,
                                  0);
     if (!ok) {
         resp.error = "WinHttpSendRequest failed (err " + std::to_string(GetLastError()) + ")";
@@ -161,7 +169,7 @@ HttpResponse HttpClient::Request(const std::string& method,
     DWORD statusSize = sizeof(status);
     WinHttpQueryHeaders(hRequest,
                         WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                        nullptr, &status, &statusSize);
+                        nullptr, &status, &statusSize, nullptr);
     resp.status = static_cast<int>(status);
 
     // Capture Set-Cookie
@@ -192,6 +200,13 @@ HttpResponse HttpClient::Request(const std::string& method,
 
     resp.body = data;
     resp.ok = (resp.status >= 200 && resp.status < 300);
+    if (!resp.ok) {
+        resp.error = "HTTP " + std::to_string(resp.status);
+        if (!data.empty()) {
+            const size_t previewLength = std::min<size_t>(data.size(), 400);
+            resp.error += ": " + data.substr(0, previewLength);
+        }
+    }
 
     WinHttpCloseHandle(hRequest);
     WinHttpCloseHandle(hConnect);

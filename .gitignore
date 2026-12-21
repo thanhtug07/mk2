@@ -1,0 +1,17 @@
+# CMake / Visual Studio output
+temp_mail_tool/build/
+temp_mail_tool/out/
+temp_mail_tool/.vs/
+
+# Python cache and packaged output
+__pycache__/
+*.py[cod]
+temp_mail_tool/dist/
+temp_mail_tool/*.spec
+
+# Local mailbox sessions may contain mailbox credentials/cookies
+*mail-session*.json
+*temp-mail-session*.json
+temp_mail_tool/*.jsonl
+inbox*.jsonl
+address-audit*.csv

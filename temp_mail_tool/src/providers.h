@@ -27,7 +27,7 @@ public:
 };
 
 // --- Guerrilla Mail (https://www.guerrillamail.com/GuerrillaMailAPI.html) ---
-// Base: https://www.guerrillamail.com/ajax.php?f=<func>&ip=127.0.0.1&agent=...
+// Base: https://api.guerrillamail.com/ajax.php?f=<func>&ip=127.0.0.1&agent=...
 // Session via PHPSESSID cookie. No API key. Address expires ~60 min.
 class GuerrillaProvider : public IMailProvider {
 public:
