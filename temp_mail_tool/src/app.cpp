@@ -654,7 +654,17 @@ void App::Render() {
         ImGui::EndTooltip();
     }
 
-    ImGui::Begin("Temp Mail", nullptr, ImGuiWindowFlags_NoCollapse);
+    // The ImGui root window must track the native client area. Without an
+    // explicit size, ImGui shrinks it to the first-frame contents and clips
+    // both child panels into a tiny floating card.
+    ImGuiIO& io = ImGui::GetIO();
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(io.DisplaySize, ImGuiCond_Always);
+    ImGui::Begin("Temp Mail UI", nullptr,
+                 ImGuiWindowFlags_NoDecoration |
+                 ImGuiWindowFlags_NoMove |
+                 ImGuiWindowFlags_NoResize |
+                 ImGuiWindowFlags_NoSavedSettings);
     RenderLeftPanel();
     ImGui::SameLine();
     RenderRightPanel();

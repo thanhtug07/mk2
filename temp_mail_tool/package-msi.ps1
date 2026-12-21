@@ -25,21 +25,35 @@ if (-not $VersionMatch.Success) {
 }
 $ProductVersion = $VersionMatch.Groups[1].Value
 
+$OriginalErrorActionPreference = $ErrorActionPreference
+$WixOutput = @()
 Push-Location $InstallerDir
 try {
-    & $WixExe build 'TempMailTool.wxs' `
+    # WiX writes some diagnostics to stderr. Capture both streams so the
+    # failure reason remains visible in the Actions check annotations.
+    $ErrorActionPreference = 'Continue'
+    $WixOutput = @(& $WixExe build 'TempMailTool.wxs' `
         -d "ProductVersion=$ProductVersion" `
         -d "BuildOutputDir=$DistDir" `
         -arch x64 `
-        -o $MsiPath
+        -o $MsiPath 2>&1)
     $WixExitCode = $LASTEXITCODE
+    foreach ($line in $WixOutput) {
+        Write-Output ([string]$line)
+    }
     if ($WixExitCode -ne 0) {
+        $Diagnostics = @($WixOutput | ForEach-Object { [string]$_ } | Select-Object -Last 8)
+        foreach ($line in $Diagnostics) {
+            $SafeLine = $line.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=MSI build output::$SafeLine"
+        }
         $Message = "WiX MSI build failed with exit code $WixExitCode."
         Write-Output "::error title=MSI packaging::$Message"
         throw $Message
     }
 }
 finally {
+    $ErrorActionPreference = $OriginalErrorActionPreference
     Pop-Location
 }
 
