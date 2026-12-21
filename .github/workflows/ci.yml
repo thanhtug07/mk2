@@ -30,7 +30,7 @@ jobs:
       - name: Parse Windows setup scripts
         shell: powershell
         run: |
-          $files = @('temp_mail_tool/setup.ps1', 'temp_mail_tool/setup-cli.ps1')
+          $files = @('temp_mail_tool/setup.ps1', 'temp_mail_tool/setup-cli.ps1', 'temp_mail_tool/package-msi.ps1')
           foreach ($file in $files) {
             $tokens = $null
             $parseErrors = $null
@@ -72,5 +72,21 @@ jobs:
         with:
           name: TempMailTool-windows-x64
           path: temp_mail_tool/dist/TempMailTool.exe
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "6.0.x"
+      - name: Install WiX Toolset
+        shell: powershell
+        run: dotnet tool install --global wix --version 4.0.5
+      - name: Package Windows MSI
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File temp_mail_tool\package-msi.ps1
+      - name: Upload Windows MSI
+        uses: actions/upload-artifact@v4
+        with:
+          name: TempMailTool-msi-x64
+          path: temp_mail_tool/dist/TempMailTool.msi
           if-no-files-found: error
           retention-days: 14
