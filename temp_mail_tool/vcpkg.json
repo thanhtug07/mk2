@@ -1,7 +1,7 @@
 {
   "name": "temp-mail-tool",
-  "version": "1.0.0",
-  "description": "Windows temp mail tool (alternative to FetchContent: vcpkg install)",
+  "version": "1.1.0",
+  "description": "Windows temporary-mail app with automatic inbox scanning",
   "dependencies": [
     "nlohmann-json",
     "imgui"

@@ -28,6 +28,7 @@ struct MailMessage {
     std::string body;         // full text body (filled on fetch)
     std::string htmlBody;     // full html body (filled on fetch)
     std::string date;         // display date
+    std::vector<std::string> codes; // verification codes auto-extracted from the full message
     int64_t timestamp = 0;    // unix seconds
     bool isRead = false;
     bool hasAttachments = false;

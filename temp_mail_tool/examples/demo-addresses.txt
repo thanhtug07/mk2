@@ -1,0 +1,5 @@
+# Synthetic examples only; .test is a reserved non-delivery domain.
+demo@example.test
+invalid-address
+Demo@example.test
+demo@example.test|extra-field-rejected

@@ -1,6 +1,7 @@
 #include "http_client.h"
 #include <windows.h>
 #include <winhttp.h>
+#include <algorithm>
 #include <sstream>
 
 #pragma comment(lib, "winhttp.lib")
@@ -192,6 +193,13 @@ HttpResponse HttpClient::Request(const std::string& method,
 
     resp.body = data;
     resp.ok = (resp.status >= 200 && resp.status < 300);
+    if (!resp.ok) {
+        resp.error = "HTTP " + std::to_string(resp.status);
+        if (!data.empty()) {
+            const size_t previewLength = std::min<size_t>(data.size(), 400);
+            resp.error += ": " + data.substr(0, previewLength);
+        }
+    }
 
     WinHttpCloseHandle(hRequest);
     WinHttpCloseHandle(hConnect);

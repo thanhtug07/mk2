@@ -1,21 +1,14 @@
 #include "providers.h"
+#include "code_extractor.h"
 #include <nlohmann/json.hpp>
 #include <random>
 #include <sstream>
-#include <ctime>
 
 using nlohmann::json;
 
 namespace TempMail {
 
 // ---------- helpers ----------
-static std::string NowDate() {
-    std::time_t t = std::time(nullptr);
-    char buf[32];
-    std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", std::localtime(&t));
-    return buf;
-}
-
 static std::string RandomHex(size_t len) {
     static std::mt19937 rng{std::random_device{}()};
     static const char* hex = "0123456789abcdef";
@@ -35,10 +28,26 @@ static bool ParseJson(const std::string& body, json& out, std::string& error) {
     }
 }
 
+static std::string JsonString(const json& value, const char* key, const std::string& fallback = "") {
+    if (!value.is_object() || !value.contains(key) || value[key].is_null()) return fallback;
+    const auto& field = value[key];
+    if (field.is_string()) return field.get<std::string>();
+    if (field.is_number() || field.is_boolean()) return field.dump();
+    return fallback;
+}
+
+static bool JsonBool(const json& value, const char* key, bool fallback = false) {
+    if (!value.is_object() || !value.contains(key)) return fallback;
+    const auto& field = value[key];
+    if (field.is_boolean()) return field.get<bool>();
+    if (field.is_number_integer()) return field.get<int>() != 0;
+    return fallback;
+}
+
 // ================= Guerrilla =================
 std::string GuerrillaProvider::BuildUrl(const std::string& func, const std::string& extraQuery) {
     std::ostringstream ss;
-    ss << "https://www.guerrillamail.com/ajax.php?f=" << UrlEncode(func)
+    ss << "https://api.guerrillamail.com/ajax.php?f=" << UrlEncode(func)
        << "&ip=127.0.0.1&agent=TempMailTool";
     if (!extraQuery.empty()) ss << "&" << extraQuery;
     return ss.str();
@@ -57,19 +66,23 @@ std::string GuerrillaProvider::ExtractSessionCookie(const std::string& setCookie
 bool GuerrillaProvider::CreateMailbox(Mailbox& out, std::string& error) {
     std::string url = BuildUrl("get_email_address", "lang=en");
     HttpResponse r = http_.Get(url);
-    if (!r.ok) { error = "Guerrilla get_email_address failed: " + r.error + " (HTTP " + std::to_string(r.status) + ")"; return false; }
+    if (!r.ok) { error = "Guerrilla get_email_address failed: " + r.error; return false; }
     json j;
     if (!ParseJson(r.body, j, error)) return false;
     if (!j.contains("email_addr")) { error = "Guerrilla response missing email_addr"; return false; }
 
     out = Mailbox{};
     out.provider = ProviderKind::GuerrillaMail;
-    out.address = j["email_addr"].get<std::string>();
-    out.alias = j.value("alias", std::string(""));
-    out.token = j.value("sid_token", std::string(""));
+    out.address = JsonString(j, "email_addr");
+    out.alias = JsonString(j, "alias");
+    out.token = JsonString(j, "sid_token");
     out.cookie = ExtractSessionCookie(r.setCookie);
     if (out.cookie.empty() && !out.token.empty()) out.cookie = "PHPSESSID=" + out.token;
-    if (j.contains("s_time_expires")) out.expiresAt = j["s_time_expires"].get<int64_t>();
+    if (out.cookie.empty()) { error = "Guerrilla response did not include a session cookie"; return false; }
+    if (j.contains("s_time_expires")) {
+        const std::string expires = JsonString(j, "s_time_expires");
+        try { if (!expires.empty()) out.expiresAt = std::stoll(expires); } catch (...) {}
+    }
     size_t at = out.address.find('@');
     if (at != std::string::npos) {
         out.login = out.address.substr(0, at);
@@ -81,59 +94,64 @@ bool GuerrillaProvider::CreateMailbox(Mailbox& out, std::string& error) {
 }
 
 bool GuerrillaProvider::ListMessages(const Mailbox& box, std::vector<MailMessage>& out, std::string& error) {
-    std::string url = BuildUrl("check_email", "seq=0");
+    std::string url = BuildUrl("get_email_list", "offset=0&seq=0&sid_token=" + UrlEncode(box.token));
     HttpResponse r = http_.Get(url, {}, box.cookie);
-    if (!r.ok) { error = "Guerrilla check_email failed: " + r.error; return false; }
+    if (!r.ok) { error = "Guerrilla get_email_list failed: " + r.error; return false; }
     json j;
     if (!ParseJson(r.body, j, error)) return false;
     out.clear();
     if (!j.contains("list") || !j["list"].is_array()) return true; // empty inbox
     for (auto& m : j["list"]) {
         MailMessage msg;
-        msg.id = m.value("mail_id", std::string(""));
-        // mail_id may be numeric in some responses
-        if (m.contains("mail_id") && m["mail_id"].is_number()) msg.id = std::to_string(m["mail_id"].get<int64_t>());
-        msg.from = m.value("mail_from", std::string(""));
-        msg.subject = m.value("mail_subject", std::string(""));
-        msg.excerpt = m.value("mail_excerpt", std::string(""));
-        msg.date = m.value("mail_date", std::string(""));
+        msg.id = JsonString(m, "mail_id");
+        msg.from = JsonString(m, "mail_from");
+        msg.subject = JsonString(m, "mail_subject");
+        msg.excerpt = JsonString(m, "mail_excerpt");
+        msg.date = JsonString(m, "mail_date");
         if (m.contains("mail_timestamp")) {
             if (m["mail_timestamp"].is_number()) msg.timestamp = m["mail_timestamp"].get<int64_t>();
             else if (m["mail_timestamp"].is_string()) {
                 try { msg.timestamp = std::stoll(m["mail_timestamp"].get<std::string>()); } catch (...) {}
             }
         }
-        msg.isRead = (m.value("mail_read", 0) == 1);
+        msg.isRead = JsonBool(m, "mail_read", false);
         out.push_back(msg);
     }
     return true;
 }
 
 bool GuerrillaProvider::FetchMessage(const Mailbox& box, MailMessage& msg, std::string& error) {
-    std::string url = BuildUrl("fetch_email", "email_id=" + UrlEncode(msg.id));
+    std::string url = BuildUrl("fetch_email", "email_id=" + UrlEncode(msg.id) + "&sid_token=" + UrlEncode(box.token));
     HttpResponse r = http_.Get(url, {}, box.cookie);
     if (!r.ok) { error = "Guerrilla fetch_email failed: " + r.error; return false; }
     json j;
     if (!ParseJson(r.body, j, error)) return false;
-    // Response shape varies: {mail_body: "...", mail_subject: "..."} or nested.
-    // Accept several known keys.
-    if (j.contains("mail_body")) msg.body = j["mail_body"].get<std::string>();
-    else if (j.contains("body")) msg.body = j["body"].get<std::string>();
-    else if (j.contains("mail_excerpt")) msg.body = j["mail_excerpt"].get<std::string>();
-    if (j.contains("mail_subject")) msg.subject = j["mail_subject"].get<std::string>();
-    if (j.contains("mail_from")) msg.from = j["mail_from"].get<std::string>();
+    // Response shape varies; mail_body may itself contain HTML markup.
+    std::string rawBody = JsonString(j, "mail_body");
+    if (rawBody.empty()) rawBody = JsonString(j, "body");
+    if (rawBody.empty()) rawBody = JsonString(j, "mail_excerpt");
+    const bool bodyLooksHtml = rawBody.find('<') != std::string::npos && rawBody.find('>') != std::string::npos;
+    if (bodyLooksHtml) {
+        msg.htmlBody = rawBody;
+        msg.body = StripHtml(rawBody);
+    } else {
+        msg.body = rawBody;
+    }
+    if (j.contains("mail_body_html")) msg.htmlBody = JsonString(j, "mail_body_html");
+    if (j.contains("mail_subject")) msg.subject = JsonString(j, "mail_subject");
+    if (j.contains("mail_from")) msg.from = JsonString(j, "mail_from");
     return true;
 }
 
 bool GuerrillaProvider::DeleteMessage(const Mailbox& box, const std::string& messageId, std::string& error) {
-    std::string url = BuildUrl("del_email", "email_ids=" + UrlEncode(messageId));
+    std::string url = BuildUrl("del_email", "email_ids=" + UrlEncode(messageId) + "&sid_token=" + UrlEncode(box.token));
     HttpResponse r = http_.Get(url, {}, box.cookie);
     if (!r.ok) { error = "Guerrilla del_email failed: " + r.error; return false; }
     return true;
 }
 
 bool GuerrillaProvider::DeleteMailbox(const Mailbox& box, std::string& error) {
-    std::string url = BuildUrl("forget_me", "email_addr=" + UrlEncode(box.address));
+    std::string url = BuildUrl("forget_me", "email_addr=" + UrlEncode(box.address) + "&sid_token=" + UrlEncode(box.token));
     HttpResponse r = http_.Get(url, {}, box.cookie);
     if (!r.ok) { error = "Guerrilla forget_me failed: " + r.error; return false; }
     return true;
@@ -178,11 +196,10 @@ bool OneSecMailProvider::ListMessages(const Mailbox& box, std::vector<MailMessag
     if (!j.is_array()) return true;
     for (auto& m : j) {
         MailMessage msg;
-        msg.id = m.value("id", std::string(""));
-        if (m.contains("id") && m["id"].is_number()) msg.id = std::to_string(m["id"].get<int64_t>());
-        msg.from = m.value("from", std::string(""));
-        msg.subject = m.value("subject", std::string(""));
-        msg.date = m.value("date", std::string(""));
+        msg.id = JsonString(m, "id");
+        msg.from = JsonString(m, "from");
+        msg.subject = JsonString(m, "subject");
+        msg.date = JsonString(m, "date");
         out.push_back(msg);
     }
     return true;
@@ -196,11 +213,11 @@ bool OneSecMailProvider::FetchMessage(const Mailbox& box, MailMessage& msg, std:
     if (r.body == "Message not found") { error = "Message not found"; return false; }
     json j;
     if (!ParseJson(r.body, j, error)) return false;
-    msg.body = j.value("textBody", std::string(""));
-    msg.htmlBody = j.value("htmlBody", std::string(""));
-    msg.subject = j.value("subject", msg.subject);
-    msg.from = j.value("from", msg.from);
-    msg.date = j.value("date", msg.date);
+    msg.body = JsonString(j, "textBody");
+    msg.htmlBody = JsonString(j, "htmlBody");
+    if (msg.subject.empty()) msg.subject = JsonString(j, "subject");
+    if (msg.from.empty()) msg.from = JsonString(j, "from");
+    if (msg.date.empty()) msg.date = JsonString(j, "date");
     return true;
 }
 
@@ -218,10 +235,10 @@ bool OneSecMailProvider::DeleteMailbox(const Mailbox& box, std::string& error) {
 
 // ================= mail.tm =================
 std::string MailTmProvider::RandomLogin() {
-    return "user" + RandomHex(8);
+    return "tm" + RandomHex(12);
 }
 std::string MailTmProvider::RandomPassword() {
-    return "Tmp!" + RandomHex(10);
+    return "Tm!" + RandomHex(20) + "a9";
 }
 
 bool MailTmProvider::CreateMailbox(Mailbox& out, std::string& error) {
@@ -230,20 +247,37 @@ bool MailTmProvider::CreateMailbox(Mailbox& out, std::string& error) {
     if (!rd.ok) { error = "mail.tm GET /domains failed: " + rd.error; return false; }
     json jd;
     if (!ParseJson(rd.body, jd, error)) return false;
-    std::string domain;
-    if (jd.contains("hydra:member") && jd["hydra:member"].is_array() && !jd["hydra:member"].empty()) {
-        domain = jd["hydra:member"][0].value("domain", std::string(""));
+    std::vector<std::string> activeDomains;
+    if (jd.contains("hydra:member") && jd["hydra:member"].is_array()) {
+        for (const auto& item : jd["hydra:member"]) {
+            if (!item.is_object()) continue;
+            const std::string candidate = JsonString(item, "domain");
+            const bool active = JsonBool(item, "isActive", true);
+            const bool isPrivate = JsonBool(item, "isPrivate", false);
+            if (!candidate.empty() && active && !isPrivate) activeDomains.push_back(candidate);
+        }
     }
-    if (domain.empty()) { error = "mail.tm returned no domains"; return false; }
+    if (activeDomains.empty()) { error = "mail.tm returned no active public domains"; return false; }
 
-    std::string login = RandomLogin();
-    std::string password = RandomPassword();
-    std::string address = login + "@" + domain;
-
-    // 2) POST /accounts
-    json acc = {{"address", address}, {"password", password}};
-    HttpResponse ra = http_.Post("https://api.mail.tm/accounts", acc.dump(), "application/json");
-    if (!ra.ok) { error = "mail.tm POST /accounts failed: " + ra.error + " " + ra.body; return false; }
+    std::string login;
+    std::string password;
+    std::string address;
+    std::string domain;
+    bool accountCreated = false;
+    for (size_t attempt = 0; attempt < 3; ++attempt) {
+        domain = activeDomains[attempt % activeDomains.size()];
+        login = RandomLogin();
+        password = RandomPassword();
+        address = login + "@" + domain;
+        json acc = {{"address", address}, {"password", password}};
+        HttpResponse ra = http_.Post("https://api.mail.tm/accounts", acc.dump(), "application/json");
+        if (ra.ok) { accountCreated = true; break; }
+        if (ra.status != 409 && ra.status != 422) {
+            error = "mail.tm POST /accounts failed: " + ra.error;
+            return false;
+        }
+    }
+    if (!accountCreated) { error = "mail.tm could not create a unique account after 3 attempts"; return false; }
 
     // 3) POST /token
     json tokReq = {{"address", address}, {"password", password}};
@@ -276,13 +310,13 @@ bool MailTmProvider::ListMessages(const Mailbox& box, std::vector<MailMessage>& 
     if (!j.contains("hydra:member") || !j["hydra:member"].is_array()) return true;
     for (auto& m : j["hydra:member"]) {
         MailMessage msg;
-        msg.id = m.value("id", std::string(""));
-        if (m.contains("from") && m["from"].is_object()) msg.from = m["from"].value("address", std::string(""));
-        msg.subject = m.value("subject", std::string(""));
-        msg.excerpt = m.value("intro", std::string(""));
-        msg.date = m.value("createdAt", std::string(""));
-        msg.isRead = m.value("seen", false);
-        msg.hasAttachments = m.value("hasAttachments", false);
+        msg.id = JsonString(m, "id");
+        if (m.contains("from") && m["from"].is_object()) msg.from = JsonString(m["from"], "address");
+        msg.subject = JsonString(m, "subject");
+        msg.excerpt = JsonString(m, "intro");
+        msg.date = JsonString(m, "createdAt");
+        msg.isRead = JsonBool(m, "seen", false);
+        msg.hasAttachments = JsonBool(m, "hasAttachments", false);
         out.push_back(msg);
     }
     return true;
@@ -296,13 +330,14 @@ bool MailTmProvider::FetchMessage(const Mailbox& box, MailMessage& msg, std::str
     if (!r.ok) { error = "mail.tm GET /messages/{id} failed: " + r.error; return false; }
     json j;
     if (!ParseJson(r.body, j, error)) return false;
-    if (j.contains("text")) msg.body = j["text"].get<std::string>();
+    msg.body = JsonString(j, "text");
     if (j.contains("html")) {
-        auto& h = j["html"];
-        if (h.is_array() && !h.empty()) msg.htmlBody = h[0].get<std::string>();
-        else if (h.is_string()) msg.htmlBody = h.get<std::string>();
+        const auto& html = j["html"];
+        if (html.is_array() && !html.empty() && html[0].is_string()) msg.htmlBody = html[0].get<std::string>();
+        else if (html.is_string()) msg.htmlBody = html.get<std::string>();
     }
-    if (j.contains("subject")) msg.subject = j["subject"].get<std::string>();
+    if (msg.subject.empty()) msg.subject = JsonString(j, "subject");
+    if (j.contains("from") && j["from"].is_object() && msg.from.empty()) msg.from = JsonString(j["from"], "address");
     return true;
 }
 

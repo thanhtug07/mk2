@@ -1,0 +1,52 @@
+name: Temp Mail Tool CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Configure portable tests
+        run: cmake -S temp_mail_tool -B temp_mail_tool/build -DCMAKE_BUILD_TYPE=Release
+      - name: Build portable tests
+        run: cmake --build temp_mail_tool/build --parallel
+      - name: Run CTest
+        run: ctest --test-dir temp_mail_tool/build --output-on-failure
+
+  windows-build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Parse Windows setup scripts
+        shell: powershell
+        run: |
+          $files = @('temp_mail_tool/setup.ps1', 'temp_mail_tool/setup-cli.ps1')
+          foreach ($file in $files) {
+            $tokens = $null
+            $parseErrors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$tokens, [ref]$parseErrors) | Out-Null
+            if ($parseErrors.Count -gt 0) {
+              $parseErrors | Format-List | Out-String | Write-Error
+              exit 1
+            }
+          }
+      - name: Build GUI, run tests, and verify exe through build.bat
+        shell: cmd
+        run: temp_mail_tool\build.bat
+      - name: Upload Windows executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: TempMailTool-windows-x64
+          path: temp_mail_tool/dist/TempMailTool.exe
+          if-no-files-found: error
+          retention-days: 14

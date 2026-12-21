@@ -47,7 +47,7 @@ private:
                          const std::vector<std::pair<std::string, std::string>>& headers,
                          const std::string& cookieHeader);
 
-    std::string userAgent_ = "TempMailTool/1.0 (Windows)";
+    std::string userAgent_ = "TempMailTool/1.1 (Windows)";
     int timeoutMs_ = 15000;
 };
 

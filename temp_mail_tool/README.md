@@ -1,106 +1,162 @@
 # Temp Mail Tool
 
-Windows desktop tool (C++20, MSVC, x64) for temporary / disposable email.
-UI matches the reference screenshot: left panel with temporary address,
-New / Copy / Delete, 10-minute countdown, steps 1-2-3, Report / Idea / Support;
-right panel with Inbox, PUBLIC INBOX banner, Waiting for emails, auto-refresh,
-message list, verification-code chips (tap to copy).
+Ứng dụng Windows x64 và CLI theo dõi hộp thư tạm, tự tải thư mới, trích mã OTP/verification code và có thể tự chép mã đầu tiên vào clipboard. Mã mới trong GUI xuất hiện ở danh sách inbox mà không cần mở thư thủ công.
 
-## Providers (all free, no API key)
+## Có gì trong bản cập nhật
 
-| Provider | Docs | Flow |
+- GUI Win32 + Direct3D 11 + Dear ImGui, giao diện tối theo ảnh tham chiếu.
+- Tạo hộp thư và tự polling; mặc định 5 giây/lần, chỉnh được 2–30 giây.
+- Tự tải tối đa 5 thư chưa đọc mỗi lượt để hạn chế vượt giới hạn API, rồi quét cả text và HTML.
+- Mã 4–8 chữ số hiển thị thành nút bấm; bấm để copy.
+- CLI watcher độc lập, dùng Python standard library; có lưu session tùy chọn, JSONL và tự copy mã.
+- Worker thread có vòng đời được quản lý; không còn detached worker giữ con trỏ App khi đóng cửa sổ.
+- `build.bat` cấu hình, build GUI + test, chạy CTest và kiểm tra exe ở `dist\TempMailTool.exe`.
+- `setup.bat` build và cài GUI vào `%LOCALAPPDATA%\Programs\TempMailTool`, tạo shortcut Start Menu.
+- `setup-cli.bat` cài watcher và công cụ audit định dạng ngoại tuyến, không cần Visual Studio/CMake.
+
+## Nhà cung cấp email
+
+| Provider | API | Cách tạo và đọc inbox |
 |---|---|---|
-| Guerrilla Mail | https://www.guerrillamail.com/GuerrillaMailAPI.html | `get_email_address` → `check_email` → `fetch_email` (PHPSESSID cookie, ~60 min expiry) |
-| 1secmail | https://www.1secmail.com/api/v1/ | `genRandomMailbox` → `getMessages` → `readMessage` (no expiry, messages ~30 days) |
-| mail.tm | https://docs.mail.tm/ | `GET /domains` → `POST /accounts` → `POST /token` → `GET /messages` (Bearer JWT, 8 QPS) |
+| Guerrilla Mail | `https://api.guerrillamail.com/ajax.php` | `get_email_address` → session cookie/`sid_token` → `get_email_list` → `fetch_email` |
+| 1secmail | `https://www.1secmail.com/api/v1/` | `genRandomMailbox` → `getMessages` → `readMessage` |
+| mail.tm | `https://api.mail.tm` | `GET /domains` → `POST /accounts` → `POST /token` → `GET /messages`/`GET /messages/{id}` |
 
-All endpoints are verified against the official docs above. No offsets or
-signatures are involved — this is a network tool, not a game hack.
+Các endpoint được hiện thực theo API công khai. Tình trạng truy cập có thể thay đổi theo nhà cung cấp, IP hoặc giới hạn sử dụng; ứng dụng báo lỗi HTTP/mạng thay vì giả lập email. Chu kỳ polling mặc định 5 giây; mail.tm giới hạn 8 request/giây.
 
-## Features
+> Hộp thư tạm có thể công khai và người khác có thể đọc được. Chỉ dùng để thử nghiệm; không nhận thư cá nhân, mật khẩu, tài khoản quan trọng hay dữ liệu nhạy cảm.
 
-- Create a new temporary address (New), copy it (Copy), delete it (X)
-- Auto-refresh inbox every 3 s (configurable 2–30 s), manual Refresh
-- Click a message to fetch full body; delete individual messages
-- Automatic verification-code extraction (4–8 digits) with tap-to-copy chips
-- HTML stripping + entity decoding so codes inside HTML mail are found
-- Countdown timer (Guerrilla expiry from `s_time_expires`; others show `--:--`)
-- Dark ImGui theme matching the screenshot (D3D11)
+## Cài GUI trên Windows từ Git for Windows
 
-## Build (Windows, MSVC)
+### Cần cài trước
 
-Requirements: Windows 11, Visual Studio 2022 (Desktop C++), CMake 3.20+,
-internet access for FetchContent (nlohmann/json + Dear ImGui).
+- Git for Windows
+- Visual Studio 2022 với workload **Desktop development with C++** và MSVC x64
+- CMake 3.20 trở lên
+- Kết nối mạng để CMake lấy Dear ImGui và nlohmann/json từ GitHub
+
+### PowerShell
 
 ```powershell
-cd temp_mail_tool
-cmake -B build -G "Visual Studio 17 2022" -A x64
-cmake --build build --config Release
+git clone https://github.com/thanhtug07/mk2.git
+cd .\mk2\temp_mail_tool
+.\setup.bat
+```
+
+Sau khi thành công, mở **Start Menu → Temp Mail Tool**. File được cài tại:
+
+```text
+%LOCALAPPDATA%\Programs\TempMailTool\TempMailTool.exe
+```
+
+Script cài đặt tự kiểm tra Git, CMake và Visual Studio 2022; cấu hình/build x64 Release; copy exe và tạo shortcut. Có thể gọi PowerShell trực tiếp thay cho `.bat`:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
+```
+
+### Git Bash
+
+```bash
+git clone https://github.com/thanhtug07/mk2.git
+cd mk2/temp_mail_tool
+cmd.exe /c setup.bat
+```
+
+### Chỉ cài watcher CLI
+
+Nếu chưa có Visual Studio/CMake nhưng đã cài Python 3.10+, cài CLI riêng:
+
+```powershell
+cd .\mk2\temp_mail_tool
+.\setup-cli.bat
+```
+
+Chạy watcher đã cài:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\TempMailTool\temp-mail-watcher.cmd" --provider 1secmail --new --copy-code
+& "$env:LOCALAPPDATA\Programs\TempMailTool\temp-mail-audit.cmd" .\addresses.txt --report .\address-audit.csv
+```
+
+## Dùng watcher trực tiếp
+
+Không cần package Python bên thứ ba. Từ thư mục `temp_mail_tool`:
+
+```powershell
+# Tạo địa chỉ Guerrilla Mail mới và theo dõi đến khi nhấn Ctrl+C
+py -3 .\tools\temp_mail_watcher.py --provider guerrilla --new
+
+# Dùng 1secmail, tự copy mã đầu tiên, ghi sự kiện vào JSONL, dừng sau 10 phút
+py -3 .\tools\temp_mail_watcher.py --provider 1secmail --new --copy-code --output .\inbox.jsonl --timeout 600
+
+# Dùng mail.tm; lưu session để có thể tiếp tục ở lần chạy sau
+py -3 .\tools\temp_mail_watcher.py --provider mailtm --new --session-file "$env:USERPROFILE\mail-session.json" --copy-code
+
+# Chỉ kiểm tra một lần / dùng địa chỉ 1secmail có sẵn
+py -3 .\tools\temp_mail_cli.py --provider 1secmail --address name@1secmail.com --once
+```
+
+`temp_mail_watcher.py` mặc định bật watch mode; `temp_mail_cli.py` mặc định kiểm tra một lần. Tùy chọn CLI: `--interval 2..300`, `--timeout`, `--show-body`, `--jsonl`, `--output`, `--copy-code`. Lệnh hỗ trợ alias `oneseccmail` cho `1secmail` và `mail.tm` cho `mailtm`.
+
+`--session-file` lưu cookie Guerrilla hoặc mật khẩu ngẫu nhiên mail.tm để đăng nhập lại. File này cho phép truy cập inbox tương ứng; giữ riêng tư, không commit/chia sẻ. Bearer token mail.tm ngắn hạn chỉ giữ trong RAM và không ghi vào session file.
+
+## Audit file địa chỉ ngoại tuyến
+
+Công cụ này chỉ kiểm tra cú pháp, dòng trùng và dòng có thêm trường; **không gọi mạng, không đăng nhập và không thể xác định mailbox live/dead**. Chỉ nhận một địa chỉ thuần trên mỗi dòng. Dòng có dấu phân tách/trường bổ sung sẽ bị từ chối. Báo cáo CSV chỉ chứa số dòng và trạng thái, không ghi email hoặc trường bí mật.
+
+```powershell
+py -3 .\tools\address_list_audit.py .\examples\demo-addresses.txt --report .\address-audit.csv
+py -3 .\tools\address_list_audit.py .\addresses.txt --report .\address-audit.csv
+```
+
+File mẫu chỉ dùng domain `.test` dành cho kiểm thử, không phải mailbox thật. Các trạng thái `FORMAT_OK_NOT_VERIFIED`, `INVALID_FORMAT`, `DUPLICATE`, `REJECTED_EXTRA_FIELDS` chỉ nói về định dạng. Sau khi cài CLI, dùng `temp-mail-audit.cmd <file> --report <csv>`.
+
+## Build thủ công (Windows/MSVC)
+
+```powershell
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release --target TempMailTool
 .\build\Release\TempMailTool.exe
 ```
 
-Or with the helper script:
+Hoặc chạy `build.bat`: script build GUI và test C++, chạy các test sẵn có, rồi copy exe đã kiểm tra sang `dist\TempMailTool.exe`. `setup.bat` là lựa chọn cài đặt đầy đủ.
+
+## Kiểm tra
+
+Python tests và logic trích mã chạy không cần Windows hoặc gọi API thật:
 
 ```powershell
-.\build.bat
+py -3 -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-Dependencies are fetched automatically by CMake — no manual install.
-To build as a single exe you can also use `cmake --build build --config Release`
-and copy `TempMailTool.exe`.
-
-### Alternative: Python CLI (no build, any OS)
-
-`tools/temp_mail_cli.py` uses the same three APIs with stdlib only.
-Use it to test providers on Linux/macOS before building the exe:
-
-```bash
-python3 tools/temp_mail_cli.py --provider guerrilla --new --watch
-python3 tools/temp_mail_cli.py --provider oneseccmail --new --watch
-python3 tools/temp_mail_cli.py --provider mailtm --new --watch
-```
-
-To package the CLI as a Windows exe with PyInstaller:
-
-```powershell
-pip install pyinstaller
-pyinstaller --onefile --noconsole tools\temp_mail_cli.py
-```
-
-## Project layout
-
-```
-temp_mail_tool/
-  CMakeLists.txt          # C++20, FetchContent for json + imgui
-  build.bat               # one-click MSVC build
-  src/
-    main.cpp              # Win32 + D3D11 + ImGui bootstrap
-    app.h / app.cpp       # UI + polling thread + state
-    models.h              # Mailbox / MailMessage / ProviderKind
-    http_client.h/.cpp    # WinHTTP wrapper (no extra deps)
-    providers.h/.cpp      # Guerrilla / 1secmail / mail.tm implementations
-    code_extractor.h/.cpp # pure logic: code extraction, HTML strip (testable)
-    clipboard.h/.cpp      # Win32 clipboard
-  tests/
-    test_code_extractor.cpp  # isolated unit test (builds on Linux too)
-  tools/
-    temp_mail_cli.py      # Python CLI, same APIs, stdlib only
-```
-
-## Isolated test (pure logic, no Windows needed)
+Với g++ trên Linux/macOS:
 
 ```bash
 g++ -std=c++20 -I src src/code_extractor.cpp tests/test_code_extractor.cpp -o /tmp/test_code_extractor
 /tmp/test_code_extractor
-# PASS: explicit code is / OTP colon / standalone / html / entities / no code
 ```
 
-## Notes
+CMake cấu hình trên Linux/macOS để chạy test thuần; target GUI chỉ build trên Windows:
 
-- Guerrilla is session-based: the PHPSESSID cookie is kept in memory only.
-  Restarting the app creates a new address.
-- 1secmail has no delete endpoint; mail.tm accounts cannot be deleted via
-  the public API. The UI shows the provider error in that case.
-- mail.tm rate limit is 8 QPS per IP — the 3 s auto-refresh stays well under it.
-- PUBLIC INBOX means anyone can read these addresses. Use for testing only,
-  never for important accounts.
+```bash
+cmake -S . -B build
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+## Cấu trúc
+
+```text
+temp_mail_tool/
+  CMakeLists.txt
+  setup.bat / setup.ps1          # build + cài GUI cho Windows
+  setup-cli.bat / setup-cli.ps1  # cài CLI watcher riêng
+  build.bat                     # build GUI + tests, kiểm tra và copy exe vào dist/
+  run_watcher.bat               # chạy watcher tại thư mục project
+  src/                           # GUI, WinHTTP và 3 provider
+  tools/temp_mail_cli.py         # CLI đầy đủ (stdlib)
+  tools/temp_mail_watcher.py     # entrypoint watch mode
+  tools/address_list_audit.py    # audit cú pháp ngoại tuyến, không đăng nhập
+  tests/                         # C++ và Python offline tests
+```
