@@ -1,0 +1,9 @@
+{
+  "name": "temp-mail-tool",
+  "version": "1.0.0",
+  "description": "Windows temp mail tool (alternative to FetchContent: vcpkg install)",
+  "dependencies": [
+    "nlohmann-json",
+    "imgui"
+  ]
+}
