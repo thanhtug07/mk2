@@ -41,20 +41,23 @@ jobs:
             }
           }
       - name: Build GUI, run tests, and verify exe through build.bat
+        shell: cmd
+        run: temp_mail_tool\build.bat > "%RUNNER_TEMP%\temp-mail-build.log" 2>&1
+      - name: Show Windows build diagnostics
+        if: failure()
         shell: powershell
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'temp-mail-build.log'
-          $bat = Join-Path (Join-Path $PWD 'temp_mail_tool') 'build.bat'
-          & $bat 2>&1 | Tee-Object -FilePath $log
-          $buildExit = $LASTEXITCODE
-          if ($buildExit -ne 0) {
-            $lines = @(Get-Content $log | Select-String -Pattern '\[ERROR\]|CMake Error|error C\d+|fatal error' | ForEach-Object { $_.Line } | Select-Object -Last 8)
-            if ($lines.Count -eq 0) { $lines = @(Get-Content $log -Tail 8) }
+          if (Test-Path $log) {
+            Get-Content $log | ForEach-Object { Write-Output $_ }
+            $lines = @(Get-Content $log | Select-String -Pattern '\[ERROR\]|CMake Error|error C\d+|fatal error|not recognized' | ForEach-Object { $_.Line } | Select-Object -Last 10)
+            if ($lines.Count -eq 0) { $lines = @(Get-Content $log -Tail 12) }
             foreach ($line in $lines) {
               $safe = $line.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
               Write-Output "::error title=Windows build log::$safe"
             }
-            exit $buildExit
+          } else {
+            Write-Output '::error title=Windows build log::The build log file was not created.'
           }
       - name: Upload Windows build log
         if: always()
