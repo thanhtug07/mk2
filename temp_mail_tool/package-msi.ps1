@@ -32,9 +32,24 @@ try {
     # WiX writes some diagnostics to stderr. Capture both streams so the
     # failure reason remains visible in the Actions check annotations.
     $ErrorActionPreference = 'Continue'
+    $ExtensionOutput = @(& $WixExe extension add --global 'WixToolset.UI.wixext/4.0.5' 2>&1)
+    $ExtensionExitCode = $LASTEXITCODE
+    foreach ($line in $ExtensionOutput) {
+        Write-Output ([string]$line)
+    }
+    if ($ExtensionExitCode -ne 0) {
+        $Message = "Could not install the WiX UI extension (exit code $ExtensionExitCode)."
+        foreach ($line in @($ExtensionOutput | ForEach-Object { [string]$_ } | Select-Object -Last 8)) {
+            $SafeLine = $line.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=MSI UI extension::$SafeLine"
+        }
+        Write-Output "::error title=MSI packaging::$Message"
+        throw $Message
+    }
     $WixOutput = @(& $WixExe build 'TempMailTool.wxs' `
         -d "ProductVersion=$ProductVersion" `
         -d "BuildOutputDir=$DistDir" `
+        -ext WixToolset.UI.wixext `
         -arch x64 `
         -o $MsiPath 2>&1)
     $WixExitCode = $LASTEXITCODE

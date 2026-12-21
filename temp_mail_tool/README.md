@@ -11,7 +11,7 @@
 - CLI watcher độc lập, dùng Python standard library; có lưu session tùy chọn, JSONL và tự copy mã.
 - Worker thread có vòng đời được quản lý; không còn detached worker giữ con trỏ App khi đóng cửa sổ.
 - `build.bat` cấu hình, build GUI + test, chạy CTest và kiểm tra exe ở `dist\TempMailTool.exe`.
-- GitHub Actions tạo MSI x64 bằng WiX 4, artifact `TempMailTool-msi-x64` (lưu 14 ngày); MSI cài app vào `Program Files\TempMailTool`.
+- GitHub Actions tạo MSI x64 bằng WiX 4, artifact `TempMailTool-msi-x64` (lưu 14 ngày); MSI có wizard cài đặt, shortcut Start Menu và cài app vào `Program Files\TempMailTool`.
 - `setup.bat` build và cài GUI vào `%LOCALAPPDATA%\Programs\TempMailTool`, tạo shortcut Start Menu.
 - `setup-cli.bat` cài watcher và công cụ audit định dạng ngoại tuyến, không cần Visual Studio/CMake.
 
@@ -132,7 +132,7 @@ dotnet tool install --global wix --version 4.0.5
 .\package-msi.ps1
 ```
 
-MSI đầu ra: `dist\TempMailTool.msi`; app được cài vào `Program Files\TempMailTool`.
+MSI đầu ra: `dist\TempMailTool.msi`; app được cài vào `Program Files\TempMailTool` và tạo shortcut Start Menu.
 
 ## Kiểm tra
 
